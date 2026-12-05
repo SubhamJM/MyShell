@@ -72,26 +72,28 @@ void msh_loop(void){
             break;
         }
 
-        if (is_blank(line)) continue;
+        if (is_blank(line)){
+            free(line);
+            continue;
+        }
 
         size_t count = 0;
         Token *tokens = lex(line, &count);
-        if (!tokens) continue;
+        if (!tokens) {
+            free(line);
+            continue;
+        }
 
         debug_print(tokens, count);
         free_tokens(tokens, count);
 
         if (strcmp("exit", line) == 0){
             free(line);
-            line = NULL;
             break;
-        } else{
-            printf("echo: %s\n", line);
         }
+        printf("echo: %s\n", line);
         free(line);
     } 
-
-    free(line);
     
 }
 
