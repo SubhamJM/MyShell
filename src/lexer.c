@@ -36,6 +36,7 @@ bool token_push(Token **tokens, size_t *len, size_t *cap, Token t){
 }
 
 
+
 // Helper function to flush the accumulated token into the Token array
 bool flush_token(Token **tokens, size_t *lentokens, size_t *captokens, char **buf, size_t *len, size_t *cap, bool *inword, TokenType tokentype){
     char *word = *buf ? *buf : calloc(1, 1);
