@@ -12,7 +12,7 @@
 
 
 static void close_all_pipes(int (*pipes)[2], size_t num_pipelines){
-    if (!pipes){
+    if (!pipes || num_pipelines == 0){
         return;
     }
 
@@ -41,6 +41,14 @@ static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int
     }
 
     if (idx + 1 < cmd_count){
+        if (dup2(pipes[idx][1], STDOUT_FILENO) < 0){
+            perror("msh");
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+    }
+
+    if (cmd->infile){
         int in_fd = open(cmd->infile, O_RDONLY);
         if (in_fd < 0){
             perror("msh");
@@ -64,7 +72,7 @@ static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int
             close_all_pipes(pipes, pipe_size);
             _exit(1);
         }
-        if (dup2(out_fd, STDIN_FILENO) < 0){
+        if (dup2(out_fd, STDOUT_FILENO) < 0){
             perror("msh");
             close(out_fd);
             close_all_pipes(pipes, pipe_size);
@@ -128,9 +136,10 @@ int execute_pipeline(const Pipeline *pipeline){
                 do{
                     w = waitpid(pids[j], &st, 0);
                 } while (w < 0 && errno == EINTR);
-                free(pids);
-                return -1;
+                
             }
+            free(pids);
+            return -1;
         }
         
         pid_t pid = fork();
@@ -185,7 +194,6 @@ int execute_pipeline(const Pipeline *pipeline){
     }
 
     free(pids);
-
     return exit_status;
 
 

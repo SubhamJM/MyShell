@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include "shell.h"
 #include "lexer.h"
+#include "parser.h"
+#include "executor.h"
 
 // TOKEN to corresponding string converter
 static const char *tok_name(TokenType type) {
@@ -62,12 +64,10 @@ char *msh_read_line(){
 }
 
 void msh_loop(void){
-    char *line = NULL;
-
     for (;;){
         printf("msh> ");
         fflush(stdout);
-        line = msh_read_line();
+        char *line = msh_read_line();
         if (!line){
             break;
         }
@@ -84,14 +84,18 @@ void msh_loop(void){
             continue;
         }
 
-        debug_print(tokens, count);
-        free_tokens(tokens, count);
 
-        if (strcmp("exit", line) == 0){
+        Pipeline pipeline = {.count = 0};
+        if (!parse_tokens(tokens, count, &pipeline)){
+            free_tokens(tokens, count);
             free(line);
-            break;
+            continue;
         }
-        printf("echo: %s\n", line);
+
+        (void) execute_pipeline(&pipeline);
+
+        free_pipeline(&pipeline);
+        free_tokens(tokens, count);
         free(line);
     } 
     
