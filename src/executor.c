@@ -1,8 +1,14 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "executor.h"
+#include "parser.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 
 
 static void close_all_pipes(int (*pipes)[2], size_t num_pipelines){
@@ -20,6 +26,55 @@ static void close_all_pipes(int (*pipes)[2], size_t num_pipelines){
             pipes[i][1] = -1;
         }
     }
+}
+
+
+static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int (*pipes)[2]){
+    size_t pipe_size = (cmd_count > 0) ? cmd_count-1 : 0;
+
+    if (idx > 0){
+        if (dup2(pipes[idx-1][0], STDIN_FILENO) < 0){
+            perror("msh");
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+    }
+
+    if (idx + 1 < cmd_count){
+        int in_fd = open(cmd->infile, O_RDONLY);
+        if (in_fd < 0){
+            perror("msh");
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+        if (dup2(in_fd, STDOUT_FILENO) < 0){
+            perror("msh");
+            close(in_fd);
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+        close(in_fd);
+    }
+
+    if (cmd->outfile){
+        int flags = O_WRONLY | O_CREAT | (cmd->append ? O_APPEND : O_TRUNC);
+        int out_fd = open(cmd->outfile, flags, 0644);
+        if (out_fd < 0){
+            perror("msh");
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+        if (dup2(out_fd, STDIN_FILENO) < 0){
+            perror("msh");
+            close(out_fd);
+            close_all_pipes(pipes, pipe_size);
+            _exit(1);
+        }
+        close(out_fd);
+    }
+
+    close_all_pipes(pipes, pipe_size);
+
 }
 
 
@@ -59,5 +114,79 @@ int execute_pipeline(const Pipeline *pipeline){
     }
 
     size_t spawned = 0;
+
+    for (size_t i = 0; i < cmd_count; i++){
+        const Command *cmd = &pipeline->cmds[i];
+        if (!cmd->argv || !cmd->argv[0]){
+            fprintf(stderr, "msh: missing command name\n");
+            close_all_pipes(pipes, num_pipelines);
+            free(pipes);
+
+            for (size_t j = 0; j < spawned; j++){
+                int st = 0;
+                pid_t w;
+                do{
+                    w = waitpid(pids[j], &st, 0);
+                } while (w < 0 && errno == EINTR);
+                free(pids);
+                return -1;
+            }
+        }
+        
+        pid_t pid = fork();
+        if (pid < 0){
+            perror("msh");
+            close_all_pipes(pipes, num_pipelines);
+            free(pipes);
+
+            for (size_t j = 0; j < spawned; j++){
+                int st = 0;
+                pid_t w;
+                do{
+                    w = waitpid(pids[j], &st, 0);
+                } while (w < 0 && errno == EINTR);
+                free(pids);
+                return -1;
+            }
+        }
+
+        if (pid == 0){
+            setup_child_io(cmd, i, cmd_count, pipes);
+            free(pipes);
+            free(pids);
+            execvp(cmd->argv[0], cmd->argv);
+            perror(cmd->argv[0]);
+            _exit(127);
+        }
+
+        pids[spawned++] = pid;
+
+
+    }
+
+    close_all_pipes(pipes, num_pipelines);
+    free(pipes);
+
+    int exit_status = 0;
+    for (size_t i = 0; i < spawned; i++){
+        int status = 0;
+        pid_t w;
+        do {
+            w = waitpid(pids[i], &status, 0);
+        } while (w < 0 && errno == EINTR);
+
+        if (w >= 0 && i == cmd_count - 1){
+            if (WIFEXITED(status)){
+                exit_status = WEXITSTATUS(status);
+            } else if (WIFSIGNALED(status)){
+                exit_status = WTERMSIG(status) + 128;
+            }
+        }
+    }
+
+    free(pids);
+
+    return exit_status;
+
 
 }
