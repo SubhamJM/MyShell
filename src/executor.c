@@ -2,6 +2,7 @@
 
 #include "executor.h"
 #include "parser.h"
+#include "builtin.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +56,7 @@ static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int
             close_all_pipes(pipes, pipe_size);
             _exit(1);
         }
-        if (dup2(in_fd, STDOUT_FILENO) < 0){
+        if (dup2(in_fd, STDIN_FILENO) < 0){
             perror("msh");
             close(in_fd);
             close_all_pipes(pipes, pipe_size);
@@ -89,6 +90,10 @@ static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int
 
 int execute_pipeline(const Pipeline *pipeline){
     if (!pipeline || pipeline->count == 0) return 0;
+
+    if (pipeline->count == 1 && pipeline->cmds[0].argv != NULL && is_builtin(pipeline->cmds[0].argv[0])){
+        return execute_builtin(&pipeline->cmds[0]);
+    }
 
     size_t cmd_count = pipeline->count;
     size_t num_pipelines = cmd_count-1;
@@ -163,6 +168,11 @@ int execute_pipeline(const Pipeline *pipeline){
             setup_child_io(cmd, i, cmd_count, pipes);
             free(pipes);
             free(pids);
+            if (is_builtin(cmd->argv[0])){
+                int exit_status = execute_builtin(cmd);
+                fflush(stdout);
+                _exit(exit_status);
+            }
             execvp(cmd->argv[0], cmd->argv);
             perror(cmd->argv[0]);
             _exit(127);

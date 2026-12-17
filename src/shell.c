@@ -65,7 +65,13 @@ char *msh_read_line(){
 
 void msh_loop(void){
     for (;;){
-        printf("msh> ");
+        char *cwd = getcwd(NULL, 0);
+        if (cwd){
+            printf("%s\nmsh> ", cwd);
+            free(cwd);
+        } else {
+            perror("getcwd");
+        }
         fflush(stdout);
         char *line = msh_read_line();
         if (!line){
@@ -97,6 +103,8 @@ void msh_loop(void){
         free_pipeline(&pipeline);
         free_tokens(tokens, count);
         free(line);
+
+        printf("\n");
     } 
     
 }
