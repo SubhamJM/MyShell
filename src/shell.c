@@ -3,23 +3,13 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <readline/readline.h>
+#include <readline/history.h>
 #include "shell.h"
 #include "lexer.h"
 #include "parser.h"
 #include "executor.h"
 
-// TOKEN to corresponding string converter
-static const char *tok_name(TokenType type) {
-    switch (type) {
-        case TOK_WORD:         return "WORD";
-        case TOK_PIPE:         return "PIPE";
-        case TOK_REDIR_IN:     return "REDIR_IN";
-        case TOK_REDIR_OUT:    return "REDIR_OUT";
-        case TOK_REDIR_APPEND: return "REDIR_APPEND";
-        case TOK_EOF:          return "EOF";
-    }
-    return "UNKNOWN";
-}
 
 
 // checking if line was blnk:
@@ -33,41 +23,27 @@ bool is_blank(const char *line){
     return true;
 }
 
-// debugging_print
-void debug_print(const Token *tokens, size_t count){
-    for (size_t i = 0; i < count; i++){
-        printf("[%zu]. %s", i, tok_name(tokens[i].type));
-        if (tokens[i].value){
-            printf(" %s", tokens[i].value);
-        }
-        printf("\n");
-    } 
-}
 
 
 // Helper function to readline from user
 char *msh_read_line(){
-    char *line = NULL;
-    ssize_t nread;
-    size_t cap = 0;
-    
-    nread = getline(&line, &cap, stdin);
-    if (nread == -1){
-        free(line);
-        return NULL;
-    }
-    if (nread > 0 && line[nread - 1] == '\n'){
-        line[nread - 1] = '\0';
-    }
-    
-    return line;
+   return readline("msh> ");
 }
 
 void msh_loop(void){
+    
+    const char *home = getenv("HOME");
+    char history_path[4096];
+
+    snprintf(history_path, sizeof(history_path), "%s/.msh_history", home);
+
+    using_history();
+    read_history(history_path);
+
     for (;;){
         char *cwd = getcwd(NULL, 0);
         if (cwd){
-            printf("%s\nmsh> ", cwd);
+            printf("%s\n", cwd);
             free(cwd);
         } else {
             perror("getcwd");
@@ -82,6 +58,9 @@ void msh_loop(void){
             free(line);
             continue;
         }
+        // Add the line to the history
+        add_history(line);
+        write_history(history_path);
 
         size_t count = 0;
         Token *tokens = lex(line, &count);

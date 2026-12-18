@@ -21,7 +21,7 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(SHELL_BIN): $(SHELL_SRCS) include/lexer.h include/parser.h include/executor.h include/shell.h include/builtin.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(SANFLAGS) $(SHELL_SRCS) -o $(SHELL_BIN)
+	$(CC) $(CFLAGS) $(SANFLAGS) $(SHELL_SRCS) -o $(SHELL_BIN) -lreadline
 
 $(TEST_LEXER_BIN): $(TEST_DIR)/test_lexer.c $(SRC_DIR)/lexer.c include/lexer.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(SANFLAGS) $(TEST_DIR)/test_lexer.c $(SRC_DIR)/lexer.c -o $(TEST_LEXER_BIN)
