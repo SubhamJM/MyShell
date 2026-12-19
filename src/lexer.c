@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include "lexer.h"
 
 //character pusher to the string buffer
@@ -65,6 +66,47 @@ void free_tokens(Token *tokens, size_t count){
     free(tokens);
 }
 
+// helper function for getting env variable value
+const char *get_env_value(const char *line, size_t *index){
+    size_t start = *index;
+    if (isdigit(line[start])){
+        (*index)++;
+        return NULL;
+    }
+    if (line[start] == '{'){
+        start++;
+        size_t var_start = start;
+        while (line[start] != '}' && line[start] != '\0'){
+            start++;
+        }
+        if (line[start] == '}'){
+            size_t len = start - var_start;
+            char *name = strndup(line + var_start, len);
+            if (!name){
+                return NULL;
+            }
+            const char *value = getenv(name);
+            free(name);
+            *index = start + 1; // Move index past the closing brace
+            return value;
+        } else {
+            // No closing brace found, treat as normal variable
+            *index = var_start - 1; // Reset index to before the opening brace
+        }
+    }
+    while (isalnum(line[*index]) || line[*index] == '_'){
+        (*index)++;
+    }
+    size_t len = *index - start;
+    char *name = strndup(line + start, len);
+    if (!name){
+        return NULL;
+    }
+    const char *value = getenv(name);
+    free(name);
+    return value;
+}
+
 
 
 // Main Lexer function for the shell
@@ -84,9 +126,39 @@ Token *lex(const char *line, size_t *out_count){
     for (size_t i = 0; i < lenofline; i++){
         char ch = line[i];
 
+        if (ch == '\\' && i + 1 < lenofline){
+            i++;
+            inword = true;
+            if (!buf_push(&buf, &len, &cap, line[i])){
+                free(buf);
+                free_tokens(tokens, lentokens);
+                *out_count = 0;
+                perror("msh");
+                return NULL;
+            }
+        } else if (ch == '$' && state != STATE_SINGLE_QUOTE){
+            size_t var_start = i + 1;
+            size_t var_index = var_start;
+            const char *value = get_env_value(line, &var_index);
+            if (value){
+                for (size_t j = 0; value[j] != '\0'; j++){
+                    if (!buf_push(&buf, &len, &cap, value[j])){
+                        free(buf);
+                        free_tokens(tokens, lentokens);
+                        *out_count = 0;
+                        perror("msh");
+                        return NULL;
+                    }
+                }
+                inword = true;
+            }
+            i = var_index - 1; // Adjust the main loop index
+            continue;
+        }
 
-       if (state == STATE_SINGLE_QUOTE){
-            if (ch == '\''){
+
+        if (state == STATE_SINGLE_QUOTE){
+             if (ch == '\''){
                 state = STATE_NORMAL;
             } else{
                 inword = true;
