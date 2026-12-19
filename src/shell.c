@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <readline/readline.h>
 #include <readline/history.h>
+#include <sys/stat.h>
+#include <dirent.h>
 #include "shell.h"
 #include "lexer.h"
 #include "parser.h"
@@ -30,6 +32,126 @@ char *msh_read_line(){
    return readline("msh> ");
 }
 
+
+
+
+
+// helper to search in the PATH for a command
+
+static char **external_commands = NULL;
+static size_t external_count = 0;
+static size_t external_capacity = 0;
+
+static bool add_external_command(const char *name){
+    if (external_count >= external_capacity){
+        size_t new_capacity = (external_capacity == 0) ? 16 : external_capacity * 2;
+        char **new_commands = realloc(external_commands, new_capacity * sizeof(char *));
+        if (!new_commands){
+            perror("realloc");
+            return false;
+        }
+        external_commands = new_commands;
+        external_capacity = new_capacity;
+    }
+
+    external_commands[external_count] = strdup(name);
+    if (!external_commands[external_count]){
+        perror("strdup");
+        return false;
+    }
+    external_count++;
+    return true;
+}
+
+
+static const char *builtins[] = {
+    "cd",
+    "pwd",
+    "exit",
+    "export",
+    "unset",
+    "help",
+    NULL
+};
+
+static char *command_generator(const char *text, int state){
+    static size_t builtin_index;
+    static size_t external_index;
+    static size_t len;
+
+    if (state == 0){
+        builtin_index = 0;
+        external_index = 0;
+        len = strlen(text);
+    }
+
+    while (builtins[builtin_index]){
+        const char *name = builtins[builtin_index];
+        builtin_index++;
+        if (strncmp(name, text, len) == 0){
+            return strdup(name);
+        }
+    }
+
+    while (external_index < external_count){
+        const char *name = external_commands[external_index];
+        external_index++;
+        if (strncmp(name, text, len) == 0){
+            return strdup(name);
+        }
+    }
+
+    return NULL;
+}
+
+static char **msh_completion(const char *text, int start, int end){
+    (void)end; // suppress unused parameter warning
+    if (start == 0){
+        return rl_completion_matches(text, command_generator);
+    }
+    return NULL;
+}
+
+static void scan_path(void){
+    const char *path_env = getenv("PATH");
+    if (!path_env){
+        fprintf(stderr, "msh: PATH environment variable not set\n");
+        return;
+    }
+
+    char *path_copy = strdup(path_env);
+    if (!path_copy){
+        perror("strdup");
+        return;
+    }
+
+    char *token = strtok(path_copy, ":");
+    while (token){
+
+        DIR *directory = opendir(token);
+        if (directory){
+            struct dirent *entry;
+            while ((entry = readdir(directory)) != NULL){
+                char full_path[4096];
+                snprintf(full_path, sizeof(full_path), "%s/%s", token, entry->d_name);
+                struct stat file_info;
+                if (stat(full_path, &file_info) == 0 && S_ISREG(file_info.st_mode) && access(full_path, X_OK) == 0){
+                    add_external_command(entry->d_name);
+                }
+            }
+            closedir(directory);
+        } else {
+            perror(token);
+        }
+
+        token = strtok(NULL, ":");
+    }
+
+    free(path_copy);
+}
+
+
+
 void msh_loop(void){
     
     const char *home = getenv("HOME");
@@ -38,7 +160,13 @@ void msh_loop(void){
     snprintf(history_path, sizeof(history_path), "%s/.msh_history", home);
 
     using_history();
+    rl_attempted_completion_function = msh_completion;
+    rl_variable_bind("show-all-if-ambiguous", "on");
+    rl_variable_bind("menu-complete-display-prefix", "on");
+    rl_bind_key('\t', rl_menu_complete);
     read_history(history_path);
+
+    scan_path();
 
     for (;;){
         char *cwd = getcwd(NULL, 0);
