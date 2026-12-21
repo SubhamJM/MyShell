@@ -16,6 +16,7 @@ typedef struct {
 typedef struct {
     Command *cmds;
     size_t count;
+    bool background;
 } Pipeline;
 
 

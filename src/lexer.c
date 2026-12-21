@@ -136,6 +136,7 @@ Token *lex(const char *line, size_t *out_count){
                 perror("msh");
                 return NULL;
             }
+            continue;
         } else if (ch == '$' && state != STATE_SINGLE_QUOTE){
             size_t var_start = i + 1;
             size_t var_index = var_start;
@@ -198,6 +199,7 @@ Token *lex(const char *line, size_t *out_count){
                 }
             }
         } else { //NORMAL_STATE
+            
             if (ch == '\''){
                 state = STATE_SINGLE_QUOTE;
                 inword = true;
@@ -217,7 +219,7 @@ Token *lex(const char *line, size_t *out_count){
                     
                     inword = false;
                 }
-            } else if (ch == '|' || ch == '>' || ch == '<'){
+            } else if (ch == '|' || ch == '>' || ch == '<' || ch == '&'){
                 if (inword){
                     if (!flush_token(&tokens, &lentokens, &captokens, &buf, &len, &cap, &inword, TOK_WORD)){
                         free(buf);
@@ -229,6 +231,16 @@ Token *lex(const char *line, size_t *out_count){
                     }
                     
                     inword = false;
+                }
+                if (ch == '&'){
+                    Token t = {TOK_BACKGROUND, NULL};
+                    if (!token_push(&tokens, &lentokens, &captokens, t)){
+                        free(buf);
+                        free_tokens(tokens, lentokens);
+                        *out_count = 0;
+                        perror("msh");
+                        return NULL;
+                    }
                 }
 
                 if (ch == '>' && i + 1 < lenofline && line[i+1] == '>'){

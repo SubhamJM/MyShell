@@ -91,7 +91,7 @@ static void setup_child_io(const Command *cmd, size_t idx, size_t cmd_count, int
 int execute_pipeline(const Pipeline *pipeline){
     if (!pipeline || pipeline->count == 0) return 0;
 
-    if (pipeline->count == 1 && pipeline->cmds[0].argv != NULL && is_builtin(pipeline->cmds[0].argv[0])){
+    if (!pipeline->background && pipeline->count == 1 && pipeline->cmds[0].argv != NULL && is_builtin(pipeline->cmds[0].argv[0])){
         return execute_builtin(&pipeline->cmds[0]);
     }
 
@@ -185,6 +185,19 @@ int execute_pipeline(const Pipeline *pipeline){
 
     close_all_pipes(pipes, num_pipelines);
     free(pipes);
+
+    if (pipeline->background){
+        printf("[");
+        for (size_t i = 0; i < spawned; i++){
+            printf("%d", pids[i]);
+            if (i + 1 < spawned){
+                printf(", ");
+            }
+        }
+        printf("]\n");
+        free(pids);
+        return 0;
+    }
 
     int exit_status = 0;
     for (size_t i = 0; i < spawned; i++){

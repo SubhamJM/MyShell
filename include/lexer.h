@@ -9,7 +9,8 @@ typedef enum {
     TOK_REDIR_IN,
     TOK_REDIR_OUT,
     TOK_REDIR_APPEND,
-    TOK_EOF
+    TOK_EOF,
+    TOK_BACKGROUND
 } TokenType ;
 
 typedef struct {

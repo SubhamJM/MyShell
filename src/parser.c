@@ -40,6 +40,7 @@ void free_pipeline(Pipeline *pipeline){
 
     pipeline->cmds = NULL;
     pipeline->count = 0;
+    pipeline->background = false;
 
 }
 
@@ -104,6 +105,7 @@ bool parse_tokens(const Token *tokens, size_t len_tokens, Pipeline *out_pipeline
     if (!out_pipeline) return false;
     out_pipeline->cmds = NULL;
     out_pipeline->count = 0;
+    out_pipeline->background = false;
     if (!tokens || len_tokens == 0) return false;
 
     Pipeline pipe = {.cmds = NULL, .count = 0};
@@ -139,6 +141,17 @@ bool parse_tokens(const Token *tokens, size_t len_tokens, Pipeline *out_pipeline
                 }
 
                 curr_has_item = true;
+                break;
+            }
+
+            case TOK_BACKGROUND : {
+                if (curr.argc > 0 && (i+1 == len_tokens || tokens[i+1].type == TOK_EOF)){
+                    pipe.background = true;
+                } else {
+                    fprintf(stderr, "msh: syntax error near unexpected token '&'\n");
+                    return fail_parse(&pipe, &curr, &pipecap);
+                }
+                
                 break;
             }
 
