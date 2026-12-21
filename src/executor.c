@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <signal.h>
 
 
 static void close_all_pipes(int (*pipes)[2], size_t num_pipelines){
@@ -165,6 +166,7 @@ int execute_pipeline(const Pipeline *pipeline){
         }
 
         if (pid == 0){
+            signal(SIGINT, SIG_DFL);
             setup_child_io(cmd, i, cmd_count, pipes);
             free(pipes);
             free(pids);

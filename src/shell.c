@@ -1,31 +1,26 @@
 #include <stdio.h>
-#include <unistd.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
-#include <readline/readline.h>
-#include <readline/history.h>
-#include <sys/stat.h>
+
+#include <unistd.h>
 #include <dirent.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <signal.h>
+
+#include <readline/readline.h>
+#include <readline/history.h>
+
 #include "shell.h"
 #include "lexer.h"
 #include "parser.h"
 #include "executor.h"
 
+// -----------------------------------------------------------------------------
+// Shell input
+// -----------------------------------------------------------------------------
 
-
-static volatile sig_atomic_t child_changed = 0;
-
-static void handle_sigchld(int signo) {
-    (void)signo; // suppress unused parameter warning
-    child_changed = 1;
-}
-
-
-
-// checking if line was blnk:
 bool is_blank(const char *line){
     for (size_t i = 0; line[i] != '\0'; i++){
         if (line[i] != ' ' && line[i] != '\t'){
@@ -36,38 +31,24 @@ bool is_blank(const char *line){
     return true;
 }
 
-
-
-// Helper function to readline from user
-char *msh_read_line(){
-   return readline("msh> ");
+// Read a command using GNU Readline.
+char *msh_read_line(void){
+    return readline("msh> ");
 }
 
+// -----------------------------------------------------------------------------
+// Command completion and PATH scanning
+// -----------------------------------------------------------------------------
 
-// reaping background processes
-static void reap_background_processes(void){
-    int status;
-    pid_t pid;
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0){
-        if (WIFEXITED(status)){
-            printf("[Process %d exited with status %d]\n", pid, WEXITSTATUS(status));
-        } else if (WIFSIGNALED(status)){
-            printf("[Process %d terminated by signal %d]\n", pid, WTERMSIG(status));
-        }
-    }
-}
-
-static int msh_event_hook(void){
-    if (child_changed){
-        child_changed = 0;
-        reap_background_processes();
-    }
-    return 0;
-}
-
-
-
-// helper to search in the PATH for a command
+static const char *builtins[] = {
+    "cd",
+    "pwd",
+    "exit",
+    "export",
+    "unset",
+    "help",
+    NULL
+};
 
 static char **external_commands = NULL;
 static size_t external_count = 0;
@@ -94,16 +75,42 @@ static bool add_external_command(const char *name){
     return true;
 }
 
+static void scan_path(void){
+    const char *path_env = getenv("PATH");
+    if (!path_env){
+        fprintf(stderr, "msh: PATH environment variable not set\n");
+        return;
+    }
 
-static const char *builtins[] = {
-    "cd",
-    "pwd",
-    "exit",
-    "export",
-    "unset",
-    "help",
-    NULL
-};
+    char *path_copy = strdup(path_env);
+    if (!path_copy){
+        perror("strdup");
+        return;
+    }
+
+    char *token = strtok(path_copy, ":");
+    while (token){
+        DIR *directory = opendir(token);
+        if (directory){
+            struct dirent *entry;
+            while ((entry = readdir(directory)) != NULL){
+                char full_path[4096];
+                snprintf(full_path, sizeof(full_path), "%s/%s", token, entry->d_name);
+                struct stat file_info;
+                if (stat(full_path, &file_info) == 0 && S_ISREG(file_info.st_mode) && access(full_path, X_OK) == 0){
+                    add_external_command(entry->d_name);
+                }
+            }
+            closedir(directory);
+        } else {
+            perror(token);
+        }
+
+        token = strtok(NULL, ":");
+    }
+
+    free(path_copy);
+}
 
 static char *command_generator(const char *text, int state){
     static size_t builtin_index;
@@ -143,48 +150,43 @@ static char **msh_completion(const char *text, int start, int end){
     return NULL;
 }
 
-static void scan_path(void){
-    const char *path_env = getenv("PATH");
-    if (!path_env){
-        fprintf(stderr, "msh: PATH environment variable not set\n");
-        return;
-    }
+// -----------------------------------------------------------------------------
+// Background process reaping and signal notifications
+// -----------------------------------------------------------------------------
 
-    char *path_copy = strdup(path_env);
-    if (!path_copy){
-        perror("strdup");
-        return;
-    }
+static volatile sig_atomic_t child_changed = 0;
 
-    char *token = strtok(path_copy, ":");
-    while (token){
-
-        DIR *directory = opendir(token);
-        if (directory){
-            struct dirent *entry;
-            while ((entry = readdir(directory)) != NULL){
-                char full_path[4096];
-                snprintf(full_path, sizeof(full_path), "%s/%s", token, entry->d_name);
-                struct stat file_info;
-                if (stat(full_path, &file_info) == 0 && S_ISREG(file_info.st_mode) && access(full_path, X_OK) == 0){
-                    add_external_command(entry->d_name);
-                }
-            }
-            closedir(directory);
-        } else {
-            perror(token);
-        }
-
-        token = strtok(NULL, ":");
-    }
-
-    free(path_copy);
+static void handle_sigchld(int signo){
+    (void)signo; // suppress unused parameter warning
+    child_changed = 1;
 }
 
+static void reap_background_processes(void){
+    int status;
+    pid_t pid;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0){
+        if (WIFEXITED(status)){
+            printf("[Process %d exited with status %d]\n", pid, WEXITSTATUS(status));
+        } else if (WIFSIGNALED(status)){
+            printf("[Process %d terminated by signal %d]\n", pid, WTERMSIG(status));
+        }
+    }
+}
 
+static int msh_event_hook(void){
+    if (child_changed){
+        child_changed = 0;
+        reap_background_processes();
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Main shell loop
+// -----------------------------------------------------------------------------
 
 void msh_loop(void){
-    
+    // Initialize history and completion.
     const char *home = getenv("HOME");
     char history_path[4096];
 
@@ -198,9 +200,8 @@ void msh_loop(void){
     read_history(history_path);
 
     scan_path();
-    
 
-
+    // Register child process notifications.
     struct sigaction sa = {0};
     sa.sa_handler = handle_sigchld;
     sigemptyset(&sa.sa_mask);
@@ -211,9 +212,19 @@ void msh_loop(void){
         exit(EXIT_FAILURE);
     }
 
+    struct sigaction sa_int = {0};
+    sa_int.sa_handler = SIG_IGN;
+    sigemptyset(&sa_int.sa_mask);
+    sa_int.sa_flags = SA_RESTART;
+
+    if (sigaction(SIGINT, &sa_int, NULL) == -1){
+        perror("sigaction");
+        exit(EXIT_FAILURE);
+    }
+
     rl_event_hook = msh_event_hook;
 
-
+    // Read, parse, and execute commands.
     for (;;){
         reap_background_processes();
         char *cwd = getcwd(NULL, 0);
@@ -233,10 +244,11 @@ void msh_loop(void){
             free(line);
             continue;
         }
-        // Add the line to the history
+        // Record the command in history.
         add_history(line);
         write_history(history_path);
 
+        // Tokenize the command line.
         size_t count = 0;
         Token *tokens = lex(line, &count);
         if (!tokens) {
@@ -244,7 +256,7 @@ void msh_loop(void){
             continue;
         }
 
-
+        // Parse and execute the pipeline.
         Pipeline pipeline = {.count = 0};
         if (!parse_tokens(tokens, count, &pipeline)){
             free_tokens(tokens, count);
@@ -254,13 +266,11 @@ void msh_loop(void){
 
         (void) execute_pipeline(&pipeline);
 
+        // Release the command data.
         free_pipeline(&pipeline);
         free_tokens(tokens, count);
         free(line);
 
         printf("\n");
-    } 
-    
+    }
 }
-
-
