@@ -7,10 +7,21 @@
 #include <readline/history.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include "shell.h"
 #include "lexer.h"
 #include "parser.h"
 #include "executor.h"
+
+
+
+static volatile sig_atomic_t child_changed = 0;
+
+static void handle_sigchld(int signo) {
+    (void)signo; // suppress unused parameter warning
+    child_changed = 1;
+}
 
 
 
@@ -33,6 +44,26 @@ char *msh_read_line(){
 }
 
 
+// reaping background processes
+static void reap_background_processes(void){
+    int status;
+    pid_t pid;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0){
+        if (WIFEXITED(status)){
+            printf("[Process %d exited with status %d]\n", pid, WEXITSTATUS(status));
+        } else if (WIFSIGNALED(status)){
+            printf("[Process %d terminated by signal %d]\n", pid, WTERMSIG(status));
+        }
+    }
+}
+
+static int msh_event_hook(void){
+    if (child_changed){
+        child_changed = 0;
+        reap_background_processes();
+    }
+    return 0;
+}
 
 
 
@@ -167,8 +198,24 @@ void msh_loop(void){
     read_history(history_path);
 
     scan_path();
+    
+
+
+    struct sigaction sa = {0};
+    sa.sa_handler = handle_sigchld;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+
+    if (sigaction(SIGCHLD, &sa, NULL) == -1){
+        perror("sigaction");
+        exit(EXIT_FAILURE);
+    }
+
+    rl_event_hook = msh_event_hook;
+
 
     for (;;){
+        reap_background_processes();
         char *cwd = getcwd(NULL, 0);
         if (cwd){
             printf("%s\n", cwd);
